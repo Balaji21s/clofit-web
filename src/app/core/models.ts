@@ -1,0 +1,88 @@
+import type { GarmentSpec } from '../shared/garment-spec';
+
+export type Role = 'user' | 'shop';
+export type Size = 'XS' | 'S' | 'M' | 'L' | 'XL' | 'XXL';
+export const SIZES: Size[] = ['XS', 'S', 'M', 'L', 'XL', 'XXL'];
+
+export interface User {
+  id: string;
+  email: string;
+  role: Role;
+}
+
+export interface Garment {
+  id: string;
+  name: string;
+  spec: GarmentSpec;
+  tileCm: number;
+  fabricUrl: string;
+  shopId?: string;
+  price?: number;
+  rack?: string;
+  sizes?: Size[];
+  tags?: string[];
+}
+
+export interface Rack {
+  shop: { id: string; name: string };
+  items: Garment[];
+}
+
+export interface Shop {
+  id: string;
+  name: string;
+  qrToken: string;
+}
+
+export type OrderStatus = 'sent' | 'accepted' | 'declined' | 'collected' | 'cancelled';
+
+export interface CustomerOrder {
+  id: string;
+  garmentId: string;
+  name: string;
+  size: Size;
+  price: number;
+  rack: string;
+  status: OrderStatus;
+  shopName: string;
+  createdAt: string;
+  key?: string;
+}
+
+export interface ShopOrder {
+  id: string;
+  garmentId: string;
+  name: string;
+  size: Size;
+  price: number;
+  rack: string;
+  status: OrderStatus;
+  customerName: string;
+  customerPhone: string;
+  createdAt: string;
+}
+
+export interface Look {
+  id: string;
+  name: string;
+  createdAt: string;
+  garments: Garment[];
+}
+
+export type ReadResult = { spec: GarmentSpec; needsConfirmation: boolean } | { notSupported: string; message: string };
+
+export type AgentEvent =
+  | { type: 'text'; text: string }
+  | { type: 'tool'; name: string }
+  | { type: 'items'; items: Garment[] }
+  | { type: 'wear'; garment: Garment }
+  | { type: 'spec'; spec: GarmentSpec }
+  | { type: 'not_supported'; code: string }
+  | { type: 'confirm'; id: string; tool: 'save_look'; name: string; garmentIds: string[] }
+  | { type: 'saved'; lookId: string }
+  | { type: 'error'; message: string }
+  | { type: 'done' };
+
+export function rupees(n: number | undefined): string {
+  return n === undefined ? '' : '₹' + n.toLocaleString('en-IN');
+}

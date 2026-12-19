@@ -1,0 +1,81 @@
+# Render blueprint for the CloFit web app (a static site).
+# Render → New → Blueprint → pick this repository.
+# It calls the API on AWS first (https://clofit.duckdns.org) and switches to Render (https://clofit-api.onrender.com)
+# when AWS cannot be reached. If either address changes, change API_BASE, API_BACKUP and the
+# connect-src and img-src lines of the Content-Security-Policy below.
+services:
+  - type: web
+    name: clofit-web
+    runtime: static
+    # Until the four Lenses exist this warns about the missing Snap ids and the mirror says "not set up".
+    # Once all SNAP_ values are filled in, change it to: npm ci && npm run build:prod (refuses to build if any is missing).
+    buildCommand: npm ci && npm run build
+    staticPublishPath: dist/web/browser
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      # The main API server (AWS); the app switches to the backup (Render) when it cannot reach it.
+      - key: API_BASE
+        value: https://clofit.duckdns.org
+      - key: API_BACKUP
+        value: https://clofit-api.onrender.com
+      - key: CONSENT_VERSION
+        value: "2026-12-19"
+      - key: SNAP_API_TOKEN
+        sync: false
+      - key: SNAP_LENS_GROUP_ID
+        sync: false
+      - key: SNAP_REMOTE_API_SPEC_ID
+        sync: false
+      - key: SNAP_LENS_SHIRT
+        sync: false
+      - key: SNAP_LENS_KURTA
+        sync: false
+      - key: SNAP_LENS_DRESS
+        sync: false
+      - key: SNAP_LENS_TROUSERS
+        sync: false
+    routes:
+      # Angular routes are handled in the browser.
+      - type: rewrite
+        source: /*
+        destination: /index.html
+    headers:
+      - path: /*
+        name: Content-Security-Policy
+        # Snap Camera Kit loads its engine and Lenses from Snap's servers; MediaPipe models come from Google storage.
+        # After your Lenses work, open the browser console on a phone: any "Refused to" line names a host to add.
+        value: >-
+          default-src 'self';
+          script-src 'self' 'wasm-unsafe-eval' https://*.sc-cdn.net https://*.snapar.com;
+          worker-src 'self' blob:;
+          connect-src 'self' https://clofit.duckdns.org https://clofit-api.onrender.com https://*.snapar.com https://*.snapchat.com https://*.sc-cdn.net https://*.snap.com https://storage.googleapis.com blob: data:;
+          img-src 'self' data: blob: https://clofit.duckdns.org https://clofit-api.onrender.com;
+          media-src 'self' blob: mediastream:;
+          style-src 'self' 'unsafe-inline' https://fonts.googleapis.com;
+          font-src 'self' https://fonts.gstatic.com;
+          frame-ancestors 'none';
+          base-uri 'self';
+          form-action 'self';
+          object-src 'none'
+      - path: /*
+        name: Permissions-Policy
+        value: camera=(self), microphone=(), geolocation=(), payment=()
+      - path: /*
+        name: Referrer-Policy
+        value: no-referrer
+      - path: /*
+        name: X-Content-Type-Options
+        value: nosniff
+      - path: /*
+        name: Strict-Transport-Security
+        value: max-age=31536000; includeSubDomains
+      - path: /index.html
+        name: Cache-Control
+        value: no-cache
+      - path: /*.js
+        name: Cache-Control
+        value: public, max-age=31536000, immutable
+      - path: /*.css
+        name: Cache-Control
+        value: public, max-age=31536000, immutable

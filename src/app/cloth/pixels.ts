@@ -1,0 +1,201 @@
+/** Pure pixel work for the cut-out and the cloth maker. No canvas, so it runs in tests. */
+
+export interface Pixels {
+  width: number;
+  height: number;
+  /** RGBA, 4 bytes a pixel. */
+  data: Uint8ClampedArray;
+}
+
+export interface Box {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+/** Categories of MediaPipe's selfie_multiclass model. */
+export const LABEL = { background: 0, hair: 1, bodySkin: 2, faceSkin: 3, clothes: 4, others: 5 } as const;
+
+export function blank(width: number, height: number): Pixels {
+  return { width, height, data: new Uint8ClampedArray(width * height * 4) };
+}
+
+function inBox(x: number, y: number, box?: Box): boolean {
+  return !box || (x >= box.x && y >= box.y && x < box.x + box.width && y < box.y + box.height);
+}
+
+/**
+ * Keeps only pixels labelled clothes (inside the box, if one is given).
+ * Face, skin, hair and background become fully transparent, colour cleared too.
+ */
+export function keepClothes(src: Pixels, labels: Uint8Array, box?: Box): Pixels {
+  const out = blank(src.width, src.height);
+  for (let y = 0; y < src.height; y++) {
+    for (let x = 0; x < src.width; x++) {
+      const i = y * src.width + x;
+      if (labels[i] !== LABEL.clothes || !inBox(x, y, box)) continue;
+      out.data.set(src.data.subarray(i * 4, i * 4 + 4), i * 4);
+      out.data[i * 4 + 3] = 255;
+    }
+  }
+  return out;
+}
+
+/**
+ * For clothing nobody is wearing: keeps the box, minus the colour around its edge
+ * (a flat-lay on a bed or table).
+ */
+export function keepBoxedItem(src: Pixels, box: Box, tolerance = 38): Pixels {
+  const out = blank(src.width, src.height);
+  const edge: number[][] = [];
+  for (let x = box.x; x < box.x + box.width; x++) edge.push(rgbAt(src, x, box.y), rgbAt(src, x, box.y + box.height - 1));
+  for (let y = box.y; y < box.y + box.height; y++) edge.push(rgbAt(src, box.x, y), rgbAt(src, box.x + box.width - 1, y));
+  const bg = [0, 1, 2].map((c) => median(edge.map((p) => p[c]!)));
+  for (let y = box.y; y < box.y + box.height; y++) {
+    for (let x = box.x; x < box.x + box.width; x++) {
+      const p = rgbAt(src, x, y);
+      if (Math.hypot(p[0]! - bg[0]!, p[1]! - bg[1]!, p[2]! - bg[2]!) < tolerance) continue;
+      const i = (y * src.width + x) * 4;
+      out.data.set([p[0]!, p[1]!, p[2]!, 255], i);
+    }
+  }
+  return out;
+}
+
+export function clampBox(box: Box, width: number, height: number): Box {
+  const x = Math.max(0, Math.min(width - 1, Math.round(box.x)));
+  const y = Math.max(0, Math.min(height - 1, Math.round(box.y)));
+  return { x, y, width: Math.max(1, Math.min(width - x, Math.round(box.width))), height: Math.max(1, Math.min(height - y, Math.round(box.height))) };
+}
+
+function rgbAt(p: Pixels, x: number, y: number): number[] {
+  const i = (Math.min(p.height - 1, Math.max(0, y)) * p.width + Math.min(p.width - 1, Math.max(0, x))) * 4;
+  return [p.data[i]!, p.data[i + 1]!, p.data[i + 2]!];
+}
+
+function median(v: number[]): number {
+  const s = [...v].sort((a, b) => a - b);
+  return s[Math.floor(s.length / 2)] ?? 0;
+}
+
+/** The smallest box holding every visible pixel, or null when there is none. */
+export function opaqueBox(p: Pixels): Box | null {
+  let x0 = p.width, y0 = p.height, x1 = -1, y1 = -1;
+  for (let y = 0; y < p.height; y++) {
+    for (let x = 0; x < p.width; x++) {
+      if (p.data[(y * p.width + x) * 4 + 3]! > 0) {
+        if (x < x0) x0 = x;
+        if (x > x1) x1 = x;
+        if (y < y0) y0 = y;
+        if (y > y1) y1 = y;
+      }
+    }
+  }
+  return x1 < 0 ? null : { x: x0, y: y0, width: x1 - x0 + 1, height: y1 - y0 + 1 };
+}
+
+/** Share of the image that is visible, 0 to 1. */
+export function coverage(p: Pixels): number {
+  let n = 0;
+  for (let i = 3; i < p.data.length; i += 4) if (p.data[i]! > 0) n++;
+  return n / (p.width * p.height);
+}
+
+export function crop(p: Pixels, b: Box): Pixels {
+  const out = blank(b.width, b.height);
+  for (let y = 0; y < b.height; y++) {
+    const from = ((b.y + y) * p.width + b.x) * 4;
+    out.data.set(p.data.subarray(from, from + b.width * 4), y * b.width * 4);
+  }
+  return out;
+}
+
+const luma = (d: Uint8ClampedArray, i: number) => 0.2126 * d[i]! + 0.7152 * d[i + 1]! + 0.0722 * d[i + 2]!;
+
+/** The main colour of the visible pixels, as a hex value. */
+export function mainColor(p: Pixels): string {
+  const r: number[] = [], g: number[] = [], b: number[] = [];
+  // Every few pixels is plenty and keeps this quick on phones.
+  const step = Math.max(1, Math.floor((p.width * p.height) / 20000));
+  for (let i = 0; i < p.width * p.height; i += step) {
+    if (p.data[i * 4 + 3]! === 0) continue;
+    r.push(p.data[i * 4]!);
+    g.push(p.data[i * 4 + 1]!);
+    b.push(p.data[i * 4 + 2]!);
+  }
+  if (!r.length) return '#808080';
+  return '#' + [median(r), median(g), median(b)].map((v) => v.toString(16).padStart(2, '0')).join('');
+}
+
+/**
+ * How unevenly lit a square is: the spread of mean brightness across its four
+ * quarters (0 to 255). Shadows and folds raise it; a repeating print barely does.
+ */
+export function unevenness(p: Pixels, b: Box): number {
+  const hw = Math.floor(b.width / 2), hh = Math.floor(b.height / 2);
+  const means: number[] = [];
+  for (const [qx, qy] of [[0, 0], [hw, 0], [0, hh], [hw, hh]] as const) {
+    let sum = 0, n = 0;
+    for (let y = b.y + qy; y < b.y + qy + hh; y++) {
+      for (let x = b.x + qx; x < b.x + qx + hw; x++) {
+        sum += luma(p.data, (y * p.width + x) * 4);
+        n++;
+      }
+    }
+    means.push(sum / Math.max(1, n));
+  }
+  return Math.max(...means) - Math.min(...means);
+}
+
+function fullyVisible(p: Pixels, b: Box): boolean {
+  for (let y = b.y; y < b.y + b.height; y += 2) {
+    for (let x = b.x; x < b.x + b.width; x += 2) if (p.data[(y * p.width + x) * 4 + 3]! === 0) return false;
+  }
+  return true;
+}
+
+/** The flattest, evenly lit square of the given size that lies wholly on the garment. */
+export function findFlatPatch(p: Pixels, size: number): { box: Box; unevenness: number } | null {
+  const step = Math.max(4, Math.floor(size / 4));
+  let best: { box: Box; unevenness: number } | null = null;
+  for (let y = 0; y + size <= p.height; y += step) {
+    for (let x = 0; x + size <= p.width; x += step) {
+      const box = { x, y, width: size, height: size };
+      if (!fullyVisible(p, box)) continue;
+      const u = unevenness(p, box);
+      if (!best || u < best.unevenness) best = { box, unevenness: u };
+    }
+  }
+  return best;
+}
+
+/**
+ * Makes a square repeat without visible edges: the patch is blended with a copy
+ * of itself shifted by half, weighted so the copy shows at the borders. The
+ * copy's borders are neighbouring pixels of the original, so the tile wraps cleanly.
+ */
+export function makeSeamless(src: Pixels): Pixels {
+  const { width: w, height: h } = src;
+  const out = blank(w, h);
+  const weight = (t: number, n: number) => 1 - Math.abs((2 * t) / (n - 1) - 1); // 0 at the edges, 1 in the middle
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const a = Math.min(weight(x, w), weight(y, h));
+      const k = a * a * (3 - 2 * a); // smoothstep
+      const i = (y * w + x) * 4;
+      const j = (((y + (h >> 1)) % h) * w + ((x + (w >> 1)) % w)) * 4;
+      for (let c = 0; c < 3; c++) out.data[i + c] = k * src.data[i + c]! + (1 - k) * src.data[j + c]!;
+      out.data[i + 3] = 255;
+    }
+  }
+  return out;
+}
+
+/** A flat square of one colour, for plain cloth: the Lens adds the weave. */
+export function solid(hex: string, size: number): Pixels {
+  const out = blank(size, size);
+  const n = parseInt(hex.slice(1), 16);
+  for (let i = 0; i < size * size; i++) out.data.set([(n >> 16) & 255, (n >> 8) & 255, n & 255, 255], i * 4);
+  return out;
+}

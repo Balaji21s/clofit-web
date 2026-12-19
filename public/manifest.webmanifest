@@ -1,0 +1,10 @@
+{
+  "name": "Try clothes on, live",
+  "short_name": "Try on",
+  "start_url": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#f5ae3d",
+  "theme_color": "#f5ae3d",
+  "icons": [{ "src": "favicon.ico", "sizes": "48x48", "type": "image/x-icon" }]
+}
